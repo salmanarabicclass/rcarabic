@@ -109,6 +109,9 @@
   .chip.num { min-width: 0; padding: 6px 0; min-height: 40px; border-radius: 12px; }
   .chip.picked { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
   .seg.scope { margin-bottom: 10px; }
+  .filter-head { display: flex; align-items: baseline; justify-content: space-between; }
+  .link-btn { border: 0; background: none; color: var(--accent); font-weight: 700; font-size: 14px; padding: 6px 2px; min-height: 32px; }
+  .link-btn[disabled] { color: var(--muted); opacity: .5; cursor: default; }
   .seg.scope button { min-height: 40px; padding: 8px 6px; font-size: 14px; }
 
   .seg { display: flex; gap: 3px; background: var(--seg); border-radius: 12px; padding: 3px; margin-bottom: 10px; }
@@ -340,25 +343,49 @@
     applyLessonChoice();
   }
 
-  // Lessons are chosen by picking one lesson plus a scope: only that lesson,
-  // or every lesson up to it. Remembered on this device; "latest" follows new lessons.
+  // Lessons are chosen one of two ways: "up to" one lesson (every lesson from the
+  // first to it), or "these" lessons (any set, toggled one by one, possibly empty).
+  // Remembered on this device; an "up to" choice of the latest lesson follows new lessons.
   var LESSON_KEY = "madinah-lessons";
   function loadLessonChoice() {
     var vals = VALUES.lesson || [], saved = null;
     try { saved = JSON.parse(localStorage.getItem(LESSON_KEY) || "null"); } catch (e) {}
-    S.lessonScope = saved && saved.scope === "only" ? "only" : "upto";
     S.lessonPick = saved && vals.indexOf(saved.pick) >= 0 ? saved.pick : vals[vals.length - 1];
+    S.lessonScope = "upto";
+    S.lessonSet = new Set();
+    if (saved && saved.scope === "these" && Array.isArray(saved.set)) {
+      S.lessonScope = "these";
+      S.lessonSet = new Set(saved.set.filter(function (v) { return vals.indexOf(v) >= 0; }));
+    } else if (saved && saved.scope === "only" && vals.indexOf(saved.pick) >= 0) {
+      // the earlier "Only this lesson" choice becomes a one-lesson set
+      S.lessonScope = "these";
+      S.lessonSet = new Set([saved.pick]);
+    }
   }
   function saveLessonChoice() {
     var vals = VALUES.lesson;
     var pick = S.lessonPick === vals[vals.length - 1] ? "latest" : S.lessonPick;
-    try { localStorage.setItem(LESSON_KEY, JSON.stringify({ scope: S.lessonScope, pick: pick })); } catch (e) {}
+    var data = S.lessonScope === "these" ? { scope: "these", set: Array.from(S.lessonSet) } : { scope: "upto", pick: pick };
+    try { localStorage.setItem(LESSON_KEY, JSON.stringify(data)); } catch (e) {}
   }
   function applyLessonChoice() {
     var vals = VALUES.lesson || [];
     if (!vals.length) return;
-    var at = vals.indexOf(S.lessonPick);
-    S.filters.lesson = new Set(S.lessonScope === "only" ? [S.lessonPick] : vals.slice(0, at + 1));
+    if (S.lessonScope === "these") { S.filters.lesson = new Set(S.lessonSet); return; }
+    S.filters.lesson = new Set(vals.slice(0, vals.indexOf(S.lessonPick) + 1));
+  }
+  function noLessons() { return S.mode !== "grammar" && (VALUES.lesson || []).length > 1 && !S.filters.lesson.size; }
+  // "1, 2, 3, 5, 7, 8" -> "1–3, 5, 7–8"
+  function lessonRanges(sel) {
+    var vals = VALUES.lesson, out = [], run = [];
+    vals.forEach(function (v, i) {
+      if (sel.has(v)) run.push(v);
+      if ((!sel.has(v) || i === vals.length - 1) && run.length) {
+        out.push(run.length > 1 ? run[0] + "–" + run[run.length - 1] : run[0]);
+        run = [];
+      }
+    });
+    return out.join(", ");
   }
 
   function setGrammar(rows) {
@@ -398,6 +425,7 @@
     mode: loadMode(),
     lessonScope: "upto",
     lessonPick: null,
+    lessonSet: new Set(),
     topics: new Set(),
     tab: "cards",
     dir: "ar-en",
@@ -506,14 +534,15 @@
       var vals = VALUES[g.key];
       if (vals.length < 2) return;
       if (g.key === "lesson") {
-        h += '<div class="filter-group"><p class="filter-label">Lesson</p>' +
+        h += '<div class="filter-group"><div class="filter-head"><p class="filter-label">Lesson</p>' +
+          '<button type="button" class="link-btn" id="lessonClear"' + (S.filters.lesson.size ? "" : " disabled") + '>Clear</button></div>' +
           '<div class="seg scope" role="group" aria-label="Which lessons">' +
-          '<button data-scope="only" aria-pressed="' + (S.lessonScope === "only") + '">Only this lesson</button>' +
+          '<button data-scope="these" aria-pressed="' + (S.lessonScope === "these") + '">Only these lessons</button>' +
           '<button data-scope="upto" aria-pressed="' + (S.lessonScope === "upto") + '">Up to this lesson</button></div>' +
           '<div class="chips nums" role="group" aria-label="Choose a lesson">';
         vals.forEach(function (v) {
           var n = WORDS.filter(function (w) { return w.lesson === v; }).length;
-          h += '<button class="chip num' + (v === S.lessonPick ? " picked" : "") + '" data-lesson="' + esc(v) + '" aria-pressed="' + S.filters.lesson.has(v) + '" aria-label="' + esc(g.chip(v)) + ", " + n + ' words">' + esc(v) + "</button>";
+          h += '<button class="chip num' + (S.lessonScope === "upto" && v === S.lessonPick ? " picked" : "") + '" data-lesson="' + esc(v) + '" aria-pressed="' + S.filters.lesson.has(v) + '" aria-label="' + esc(g.chip(v)) + ", " + n + ' words">' + esc(v) + "</button>";
         });
         h += "</div></div>";
         return;
@@ -534,10 +563,35 @@
       render();
     }
     Array.prototype.forEach.call(document.querySelectorAll("#filters .scope button"), function (b) {
-      b.addEventListener("click", function () { S.lessonScope = b.getAttribute("data-scope"); lessonChanged(); });
+      b.addEventListener("click", function () {
+        var scope = b.getAttribute("data-scope");
+        if (scope === S.lessonScope) return;
+        if (scope === "these") {
+          // keep what is selected now, so it can be adjusted lesson by lesson
+          S.lessonSet = new Set(S.filters.lesson);
+        } else {
+          // go up to the highest selected lesson (or the latest when none are)
+          var vals = VALUES.lesson, picked = vals.filter(function (v) { return S.lessonSet.has(v); });
+          S.lessonPick = picked.length ? picked[picked.length - 1] : vals[vals.length - 1];
+        }
+        S.lessonScope = scope;
+        lessonChanged();
+      });
     });
     Array.prototype.forEach.call(document.querySelectorAll(".chip[data-lesson]"), function (b) {
-      b.addEventListener("click", function () { S.lessonPick = b.getAttribute("data-lesson"); lessonChanged(); });
+      b.addEventListener("click", function () {
+        var v = b.getAttribute("data-lesson");
+        if (S.lessonScope === "these") {
+          if (S.lessonSet.has(v)) S.lessonSet.delete(v); else S.lessonSet.add(v);
+        } else S.lessonPick = v;
+        lessonChanged();
+      });
+    });
+    var clear = $("#lessonClear");
+    if (clear) clear.addEventListener("click", function () {
+      S.lessonScope = "these";
+      S.lessonSet = new Set();
+      lessonChanged();
     });
     Array.prototype.forEach.call(document.querySelectorAll(".chip[data-group]"), function (b) {
       b.addEventListener("click", function () {
@@ -639,6 +693,10 @@
       '<label class="tog' + (reviewCount ? "" : " off") + '"><input type="checkbox" id="t-review"' + (S.onlyReview ? " checked" : "") + (reviewCount ? "" : " disabled") + "> Only " + noun(2) + " to practice (" + reviewCount + ")</label>" +
       "</div>";
 
+    if (noLessons()) {
+      $("#main").innerHTML = '<div class="panel"><h2>No lessons selected</h2><p class="muted">Open <strong>Lessons &amp; options</strong> and pick at least one lesson.</p></div>';
+      return;
+    }
     if (!S.deck.length) {
       h += '<div class="panel"><h2>No ' + noun(2) + ' here yet</h2><p class="muted">Turn off “Only ' + noun(2) + ' to practice” or choose ' + (S.mode === "grammar" ? "another topic" : "another lesson") + ".</p></div>";
       $("#main").innerHTML = h;
@@ -740,6 +798,10 @@
     var m = $("#main");
 
     if (q.phase === "setup") {
+      if (noLessons()) {
+        m.innerHTML = '<div class="panel"><h2>No lessons selected</h2><p class="muted">Open <strong>Lessons &amp; options</strong> and pick at least one lesson.</p></div>';
+        return;
+      }
       var size = pool().length;
       var h = '<div class="panel"><h2>Quiz</h2>' +
         '<p class="muted">Pick the right answer for each ' + noun(1) + '. You can retake it as often as you like.</p>' +
@@ -868,13 +930,16 @@
       $("#settingsSum").textContent = (n === TOPICS.length ? "All topics" : n <= 2 ? Array.from(S.topics).join(", ") : n + " topics") + " (" + pool().length + " cards)";
       return;
     }
+    if (noLessons()) { $("#settingsSum").textContent = "No lessons selected"; return; }
     var parts = [];
     GROUPS.forEach(function (g) {
       var vals = VALUES[g.key], sel = S.filters[g.key];
       if (vals.length < 2) return;
       if (g.key === "lesson") {
-        if (S.lessonScope === "only") parts.push(g.chip(S.lessonPick) + " only");
-        else if (S.lessonPick === vals[0]) parts.push(g.chip(vals[0]));
+        if (S.lessonScope === "these") {
+          var ranges = lessonRanges(sel);
+          parts.push((sel.size === 1 ? "Lesson " : "Lessons ") + ranges);
+        } else if (S.lessonPick === vals[0]) parts.push(g.chip(vals[0]));
         else parts.push("Lessons " + vals[0] + "–" + S.lessonPick);
         return;
       }

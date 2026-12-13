@@ -26,7 +26,7 @@ In the sample sentences, wrap the vocabulary word in asterisks (`*كِتَابٌ
 
 The **Word bank** link at the top of the page opens the sheet.
 
-If the column names can't be found, the app uses the column order above. Filters appear only for columns with two or more different values. Lessons are chosen by tapping one lesson and choosing **Only this lesson** or **Up to this lesson**; a student set to "up to" the latest lesson automatically gets new lessons as they are added to the sheet. The sheet must be shared as **Anyone with the link: Viewer**, or the page can't read it. The sheet ID is set in `SHEET_ID` in `index.html`.
+If the column names can't be found, the app uses the column order above. Filters appear only for columns with two or more different values. Lessons are chosen in one of two ways: **Up to this lesson** (tap a lesson to include every lesson up to it) or **Only these lessons** (tap lessons to add or remove them). **Clear** deselects every lesson. A student set to "up to" the latest lesson automatically gets new lessons as they are added to the sheet. The sheet must be shared as **Anyone with the link: Viewer**, or the page can't read it. The sheet ID is set in `SHEET_ID` in `index.html`.
 
 ## Updating the grammar cards
 
