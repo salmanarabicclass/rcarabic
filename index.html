@@ -105,6 +105,11 @@
     padding: 8px 14px; border-radius: 999px; font-weight: 600; min-height: 40px;
   }
   .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .chips.nums { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 6px; }
+  .chip.num { min-width: 0; padding: 6px 0; min-height: 40px; border-radius: 12px; }
+  .chip.picked { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+  .seg.scope { margin-bottom: 10px; }
+  .seg.scope button { min-height: 40px; padding: 8px 6px; font-size: 14px; }
 
   .seg { display: flex; gap: 3px; background: var(--seg); border-radius: 12px; padding: 3px; margin-bottom: 10px; }
   .seg button { flex: 1; border: 0; background: transparent; color: var(--muted); font-weight: 600; padding: 10px 8px; border-radius: 9px; min-height: 44px; }
@@ -331,6 +336,29 @@
       VALUES[g.key] = Object.keys(seen).sort(sortValues);
       S.filters[g.key] = new Set(VALUES[g.key]);
     });
+    loadLessonChoice();
+    applyLessonChoice();
+  }
+
+  // Lessons are chosen by picking one lesson plus a scope: only that lesson,
+  // or every lesson up to it. Remembered on this device; "latest" follows new lessons.
+  var LESSON_KEY = "madinah-lessons";
+  function loadLessonChoice() {
+    var vals = VALUES.lesson || [], saved = null;
+    try { saved = JSON.parse(localStorage.getItem(LESSON_KEY) || "null"); } catch (e) {}
+    S.lessonScope = saved && saved.scope === "only" ? "only" : "upto";
+    S.lessonPick = saved && vals.indexOf(saved.pick) >= 0 ? saved.pick : vals[vals.length - 1];
+  }
+  function saveLessonChoice() {
+    var vals = VALUES.lesson;
+    var pick = S.lessonPick === vals[vals.length - 1] ? "latest" : S.lessonPick;
+    try { localStorage.setItem(LESSON_KEY, JSON.stringify({ scope: S.lessonScope, pick: pick })); } catch (e) {}
+  }
+  function applyLessonChoice() {
+    var vals = VALUES.lesson || [];
+    if (!vals.length) return;
+    var at = vals.indexOf(S.lessonPick);
+    S.filters.lesson = new Set(S.lessonScope === "only" ? [S.lessonPick] : vals.slice(0, at + 1));
   }
 
   function setGrammar(rows) {
@@ -368,6 +396,8 @@
 
   var S = {
     mode: loadMode(),
+    lessonScope: "upto",
+    lessonPick: null,
     topics: new Set(),
     tab: "cards",
     dir: "ar-en",
@@ -475,6 +505,19 @@
     GROUPS.forEach(function (g) {
       var vals = VALUES[g.key];
       if (vals.length < 2) return;
+      if (g.key === "lesson") {
+        h += '<div class="filter-group"><p class="filter-label">Lesson</p>' +
+          '<div class="seg scope" role="group" aria-label="Which lessons">' +
+          '<button data-scope="only" aria-pressed="' + (S.lessonScope === "only") + '">Only this lesson</button>' +
+          '<button data-scope="upto" aria-pressed="' + (S.lessonScope === "upto") + '">Up to this lesson</button></div>' +
+          '<div class="chips nums" role="group" aria-label="Choose a lesson">';
+        vals.forEach(function (v) {
+          var n = WORDS.filter(function (w) { return w.lesson === v; }).length;
+          h += '<button class="chip num' + (v === S.lessonPick ? " picked" : "") + '" data-lesson="' + esc(v) + '" aria-pressed="' + S.filters.lesson.has(v) + '" aria-label="' + esc(g.chip(v)) + ", " + n + ' words">' + esc(v) + "</button>";
+        });
+        h += "</div></div>";
+        return;
+      }
       h += '<div class="filter-group"><p class="filter-label">' + g.label + '</p><div class="chips" role="group" aria-label="Choose ' + g.label.toLowerCase() + '">';
       vals.forEach(function (v) {
         var n = WORDS.filter(function (w) { return w[g.key] === v; }).length;
@@ -483,7 +526,20 @@
       h += "</div></div>";
     });
     $("#filters").innerHTML = h;
-    Array.prototype.forEach.call(document.querySelectorAll(".chip"), function (b) {
+    function lessonChanged() {
+      applyLessonChoice();
+      saveLessonChoice();
+      S.deck = null;
+      S.quiz = { phase: "setup" };
+      render();
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("#filters .scope button"), function (b) {
+      b.addEventListener("click", function () { S.lessonScope = b.getAttribute("data-scope"); lessonChanged(); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".chip[data-lesson]"), function (b) {
+      b.addEventListener("click", function () { S.lessonPick = b.getAttribute("data-lesson"); lessonChanged(); });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".chip[data-group]"), function (b) {
       b.addEventListener("click", function () {
         var set = S.filters[b.getAttribute("data-group")];
         var v = b.getAttribute("data-val");
@@ -816,6 +872,12 @@
     GROUPS.forEach(function (g) {
       var vals = VALUES[g.key], sel = S.filters[g.key];
       if (vals.length < 2) return;
+      if (g.key === "lesson") {
+        if (S.lessonScope === "only") parts.push(g.chip(S.lessonPick) + " only");
+        else if (S.lessonPick === vals[0]) parts.push(g.chip(vals[0]));
+        else parts.push("Lessons " + vals[0] + "–" + S.lessonPick);
+        return;
+      }
       if (sel.size === vals.length) parts.push("All " + g.plural);
       else if (sel.size <= 2) parts.push(vals.filter(function (v) { return sel.has(v); }).map(g.chip).join(", "));
       else parts.push(sel.size + " " + g.plural);
